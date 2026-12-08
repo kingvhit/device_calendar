@@ -160,28 +160,50 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
         finishWithSuccess(arePermissionsGranted(), pendingChannelResult)
     }
 
+    // Real ANR seen in production (Crashlytics: "ANR triggered by main thread
+    // waiting for too long" / "...waiting for a binder transaction", blaming
+    // this exact function): `ContentResolver.query` itself — not just cursor
+    // iteration — can block on `acquireUnstableProvider`'s binder call to the
+    // Calendar Provider, which is what actually stalls the main thread here.
+    // The `GlobalScope.launch(Dispatchers.IO + exceptionHandler)` pattern used
+    // elsewhere in this file (e.g. `retrieveEventsForCalendars`) only offloads
+    // cursor ITERATION, calling `.query()` itself before entering the
+    // coroutine — that still runs on the calling (platform/main) thread, so it
+    // doesn't fully avoid this ANR. Here the query call is inside the
+    // coroutine too, on `Dispatchers.IO`, with the result posted back via
+    // `uiThreadHandler` same as the rest of this file's async methods.
     @SuppressLint("MissingPermission")
     fun retrieveCalendars(pendingChannelResult: MethodChannel.Result) {
         if (arePermissionsGranted()) {
-            val contentResolver: ContentResolver? = _context?.contentResolver
-            val uri: Uri = CalendarContract.Calendars.CONTENT_URI
-            val cursor: Cursor? = if (atLeastAPI(17)) {
-                contentResolver?.query(uri, Cst.CALENDAR_PROJECTION, null, null, null)
-            } else {
-                contentResolver?.query(uri, Cst.CALENDAR_PROJECTION_OLDER_API, null, null, null)
-            }
-            val calendars: MutableList<Calendar> = mutableListOf()
-            try {
-                while (cursor?.moveToNext() == true) {
-                    val calendar = parseCalendarRow(cursor) ?: continue
-                    calendars.add(calendar)
+            val exceptionHandler = CoroutineExceptionHandler { _, exception ->
+                uiThreadHandler.post {
+                    finishWithError(EC.GENERIC_ERROR, exception.message, pendingChannelResult)
                 }
-
-                finishWithSuccess(_gson?.toJson(calendars), pendingChannelResult)
-            } catch (e: Exception) {
-                finishWithError(EC.GENERIC_ERROR, e.message, pendingChannelResult)
-            } finally {
-                cursor?.close()
+            }
+            GlobalScope.launch(Dispatchers.IO + exceptionHandler) {
+                val contentResolver: ContentResolver? = _context?.contentResolver
+                val uri: Uri = CalendarContract.Calendars.CONTENT_URI
+                val cursor: Cursor? = if (atLeastAPI(17)) {
+                    contentResolver?.query(uri, Cst.CALENDAR_PROJECTION, null, null, null)
+                } else {
+                    contentResolver?.query(uri, Cst.CALENDAR_PROJECTION_OLDER_API, null, null, null)
+                }
+                val calendars: MutableList<Calendar> = mutableListOf()
+                try {
+                    while (cursor?.moveToNext() == true) {
+                        val calendar = parseCalendarRow(cursor) ?: continue
+                        calendars.add(calendar)
+                    }
+                    uiThreadHandler.post {
+                        finishWithSuccess(_gson?.toJson(calendars), pendingChannelResult)
+                    }
+                } catch (e: Exception) {
+                    uiThreadHandler.post {
+                        finishWithError(EC.GENERIC_ERROR, e.message, pendingChannelResult)
+                    }
+                } finally {
+                    cursor?.close()
+                }
             }
         } else {
             val parameters = CalendarMethodsParametersCacheModel(

@@ -1,18 +1,16 @@
 group 'com.builttoroam.devicecalendar'
 version '1.0-SNAPSHOT'
 
-buildscript {
-    ext.kotlin_version = '1.6.0'
-    repositories {
-        google()
-        mavenCentral()
-    }
-
-    dependencies {
-        classpath 'com.android.tools.build:gradle:8.13.0'
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
-    }
-}
+// No `buildscript { classpath 'com.android.tools.build:gradle:...' / 'org.jetbrains.kotlin:kotlin-gradle-plugin:...' }`
+// block anymore — migrated to AGP's Built-in Kotlin support (see
+// https://docs.flutter.dev/release/breaking-changes/migrate-to-built-in-kotlin/for-plugin-authors).
+// The old classpath declarations here (AGP 8.13.0, Kotlin 1.6.0) were
+// vestigial anyway in this Flutter multi-project setup — the ROOT
+// project's `pluginManagement`/plugins block is what actually governs the
+// AGP/Kotlin versions applied across every included module — but they did
+// still supply `$kotlin_version` for the explicit `kotlin-stdlib-jdk7`
+// dependency below, which built-in Kotlin no longer needs (it manages the
+// Kotlin stdlib itself).
 
 rootProject.allprojects {
     repositories {
@@ -22,7 +20,6 @@ rootProject.allprojects {
 }
 
 apply plugin: 'com.android.library'
-apply plugin: 'kotlin-android'
 
 android {
     namespace "com.builttoroam.devicecalendar"
@@ -42,14 +39,19 @@ android {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
     }
+}
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8.toString()
+// Replaces the old `android { kotlinOptions { jvmTarget = ... } }` block —
+// built-in Kotlin configures the compiler through this top-level `kotlin {}`
+// extension instead (same shape the root app's own build.gradle already
+// uses for its own jvmTarget).
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
     }
 }
 
 dependencies {
-    implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kotlin_version"
     implementation 'com.google.code.gson:gson:2.13.2'
     api 'androidx.appcompat:appcompat:1.7.1'
     implementation 'org.dmfs:lib-recur:0.17.1'

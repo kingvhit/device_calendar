@@ -328,11 +328,42 @@ public class DeviceCalendarPlugin: NSObject, FlutterPlugin  {
                     let endDate = Date (timeIntervalSince1970: endDateDateMillisecondsSinceEpoch!.doubleValue / 1000.0)
                     let ekCalendar = self.eventStore.calendar(withIdentifier: calendarId)
                     if ekCalendar != nil {
-                        let predicate = self.eventStore.predicateForEvents(
-                            withStart: startDate,
-                            end: endDate,
-                            calendars: [ekCalendar!])
-                        let ekEvents = self.eventStore.events(matching: predicate)
+                        // `predicateForEvents(withStart:end:calendars:)` caps the span at 4
+                        // years (same EventKit limit the iOS plugin already works around —
+                        // see SwiftDeviceCalendarPlugin.swift's identical loop). Requesting a
+                        // wider range (e.g. the app's own "delete all occurrences of a lunar
+                        // series" query, which scans ~200 years) silently returns ZERO events
+                        // instead of erroring, which read as "Xoá tất cả" doing nothing at all
+                        // (user-reported) while a single known-id delete worked fine.
+                        var ekEvents = [EKEvent]()
+                        let fourYearsInSeconds = 4 * 365 * 24 * 60 * 60
+                        let fourYearsTimeInterval = TimeInterval(fourYearsInSeconds)
+                        var currentStartDate = startDate
+                        // Adding 4 years to the start date
+                        var currentEndDate = startDate.addingTimeInterval(fourYearsTimeInterval)
+                        while currentEndDate <= endDate {
+                            let predicate = self.eventStore.predicateForEvents(
+                                withStart: currentStartDate,
+                                end: currentEndDate.addingTimeInterval(-1),
+                                calendars: [ekCalendar!])
+                            let batch = self.eventStore.events(matching: predicate)
+                            ekEvents.append(contentsOf: batch)
+
+                            // Move the start and end dates forward by the [fourYearsTimeInterval]
+                            currentStartDate = currentEndDate
+                            currentEndDate = currentStartDate.addingTimeInterval(fourYearsTimeInterval)
+                        }
+
+                        // If the cycle doesn't end exactly on the end date
+                        if currentStartDate <= endDate {
+                            let predicate = self.eventStore.predicateForEvents(
+                                withStart: currentStartDate,
+                                end: endDate,
+                                calendars: [ekCalendar!])
+                            let batch = self.eventStore.events(matching: predicate)
+                            ekEvents.append(contentsOf: batch)
+                        }
+
                         for ekEvent in ekEvents {
                             let event = createEventFromEkEvent(calendarId: calendarId, ekEvent: ekEvent)
                             events.append(event)
